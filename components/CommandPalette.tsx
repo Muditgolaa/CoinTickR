@@ -34,18 +34,32 @@ const CommandPalette = ({ trendingCoins = [] }: { trendingCoins?: SearchCoin[] }
     }
   }, [isOpen])
 
-  // Debounced live search
+  // Debounced live search. The `cancelled` flag guards against a stale, out-of-order
+  // response (e.g. "solana" resolving after "bitcoin") overwriting the current results.
   useEffect(() => {
     if (!query.trim()) {
       setResults([])
       return
     }
+    let cancelled = false
     const timeout = setTimeout(async () => {
-      const coins = await searchCoins(query)
-      setResults(coins)
-      setActiveIndex(0)
+      try {
+        const coins = await searchCoins(query)
+        if (!cancelled) {
+          setResults(coins)
+          setActiveIndex(0)
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Search failed:', error)
+          setResults([])
+        }
+      }
     }, 300)
-    return () => clearTimeout(timeout)
+    return () => {
+      cancelled = true
+      clearTimeout(timeout)
+    }
   }, [query])
 
   // Esc + arrow-key navigation
