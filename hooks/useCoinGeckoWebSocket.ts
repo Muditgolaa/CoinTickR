@@ -24,15 +24,12 @@ export const useCoinGeckoWebSocket = ({
 
         const pair = `${symbol.toLowerCase()}usdt`
         const streams = [`${pair}@ticker`, `${pair}@trade`, `${pair}@kline_${liveInterval}`].join('/')
-        const ws = new WebSocket(`${BINANCE_WS_BASE}?streams=${streams}`)
-        wsRef.current = ws
 
-        ws.onopen = () => setIsWsReady(true)
-        ws.onclose = () => setIsWsReady(false)
-        ws.onerror = (error) => {
-            setIsWsReady(false)
-        }
-        ws.onmessage = (event) => {
+        let attempts = 0
+        let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+        let stopped = false
+
+        const handleMessage = (event: MessageEvent) => {
             const { stream, data } = JSON.parse(event.data)
 
             if (stream.endsWith('@ticker')) {
@@ -60,7 +57,7 @@ export const useCoinGeckoWebSocket = ({
             if (stream.includes('@kline_')) {
                 const k = data.k
                 const candle: OHLCData = [
-                    Math.floor(Number(k.t) / 1000), 
+                    Math.floor(Number(k.t) / 1000),
                     Number(k.o ?? 0),
                     Number(k.h ?? 0),
                     Number(k.l ?? 0),
@@ -70,7 +67,33 @@ export const useCoinGeckoWebSocket = ({
             }
         }
 
-        return () => ws.close()
+        const connect = () => {
+            const ws = new WebSocket(`${BINANCE_WS_BASE}?streams=${streams}`)
+            wsRef.current = ws
+
+            ws.onopen = () => {
+                attempts = 0 // healthy connection — reset the backoff
+                setIsWsReady(true)
+            }
+            ws.onmessage = handleMessage
+            ws.onerror = () => setIsWsReady(false)
+            ws.onclose = () => {
+                setIsWsReady(false)
+                if (stopped) return
+                // exponential backoff with jitter: ~1s, 2s, 4s (capped), reopen + resubscribe
+                const delay = Math.min(1000 * 2 ** attempts, 4000) + Math.random() * 500
+                attempts += 1
+                reconnectTimer = setTimeout(connect, delay)
+            }
+        }
+
+        connect()
+
+        return () => {
+            stopped = true
+            clearTimeout(reconnectTimer)
+            wsRef.current?.close()
+        }
     }, [symbol, liveInterval])
 
     return {
